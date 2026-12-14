@@ -1,0 +1,61 @@
+name: Mirror CoMaps maps
+
+# Copies every CoMaps 261004 regional map into this repo's Releases (SHA-1 checked), then
+# publishes catalog/261004/manifest.json with the download URL of each region.
+# Safe to re-run: files already copied are skipped.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mirror
+  cancel-in-progress: false
+
+jobs:
+  releases:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for tag in $(python3 tools/mirror.py plan); do
+            gh release view "$tag" > /dev/null 2>&1 || gh release create "$tag" --title "CoMaps maps 261004 (${tag##*-})" \
+              --notes "CoMaps regional maps, version 261004, mirrored for FanCars. Map data (c) OpenStreetMap contributors, ODbL. Index: catalog/261004/manifest.json"
+          done
+
+  copy:
+    needs: releases
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Copy maps
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/mirror.py copy --shard ${{ matrix.shard }} --shards 4
+
+  manifest:
+    needs: copy
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/mirror.py manifest
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add catalog/261004/manifest.json
+          git diff --cached --quiet || git commit -m "Update map manifest" && git push
